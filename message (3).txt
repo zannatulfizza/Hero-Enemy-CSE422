@@ -1,0 +1,661 @@
+from OpenGL.GL import *
+from OpenGL.GLUT import *
+from OpenGL.GLU import *
+import math
+import random
+import time
+
+# ============================================================================
+# GLOBAL VARIABLES & CONFIGURATION
+# ============================================================================
+
+WINDOW_WIDTH, WINDOW_HEIGHT = 1000, 800
+
+GRID_SIZE = 600
+
+PLAYER_POSITION = [0.0, 0.0, 60.0]
+PLAYER_ANGLE = 0.0
+PLAYER_LIVES = 5
+PLAYER_SCORE = 0
+MISSED_BULLETS = 0
+IS_DEAD = False
+
+ENEMY_POSITIONS = []
+ENEMY_COUNT = 5
+ENEMY_PULSE = 5.0
+ELAPSED_TIME = 0.0
+
+ACTIVE_BULLETS = []
+BULLET_SPEED = 10
+LAST_FIRE_TIME = 0.0
+TOTAL_BULLETS_FIRED = 0
+
+FIRST_PERSON_MODE = False
+CAMERA_POSITION = (0.0, 500.0, 500.0)
+CAMERA_ANGLE = 0.0
+CAMERA_DISTANCE = 750.0
+CAMERA_HEIGHT = 500.0
+CAMERA_FOV = 90.0
+CAMERA_MIN_Y = 100.0
+CAMERA_MAX_Y = 1000.0
+CAMERA_MIN_Z = 100.0
+CAMERA_MAX_Z = 1000.0
+
+CHEAT_ENABLED = False
+CHEAT_VISION = False
+AUTO_FIRE_INTERVAL = 0.07
+LAST_AUTO_FIRE = 0.0
+CHEAT_FREEZE_VIEW = False
+
+LAST_FRAME_TIME = None
+
+GAME_OVER_FLAG = False
+RANDOM_VARIABLE = 423
+
+# ============================================================================
+# UTILITY FUNCTIONS
+# ============================================================================
+
+def console_status(tag=None):
+    try:
+        status_line = f"Lives: {PLAYER_LIVES} | Score: {PLAYER_SCORE} | Missed: {MISSED_BULLETS}/10"
+    except NameError:
+        return
+    if tag:
+        print(f"[{tag}] {status_line}")
+    else:
+        print(status_line)
+
+def resetGame():
+    global PLAYER_LIVES, PLAYER_SCORE, MISSED_BULLETS, CAMERA_POSITION, CAMERA_FOV, GRID_SIZE
+    global PLAYER_POSITION, PLAYER_ANGLE, IS_DEAD, ENEMY_PULSE, ELAPSED_TIME
+    global ENEMY_POSITIONS, BULLET_SPEED, ACTIVE_BULLETS, CHEAT_ENABLED
+    global ENEMY_COUNT, FIRST_PERSON_MODE, CHEAT_VISION, GAME_OVER_FLAG
+    global CAMERA_ANGLE, CAMERA_DISTANCE, CAMERA_HEIGHT
+    global CAMERA_MIN_Z, CAMERA_MAX_Z, CAMERA_MIN_Y, CAMERA_MAX_Y
+    global LAST_FRAME_TIME, LAST_AUTO_FIRE, RANDOM_VARIABLE, TOTAL_BULLETS_FIRED
+
+    CHEAT_ENABLED = False
+    CHEAT_VISION = False
+    TOTAL_BULLETS_FIRED = 0
+    BULLET_SPEED = 10
+    ACTIVE_BULLETS = []
+    PLAYER_LIVES = 5
+    PLAYER_SCORE = 0
+    MISSED_BULLETS = 0
+    PLAYER_POSITION[:] = [0.0, 0.0, 60.0]
+    PLAYER_ANGLE = 0.0
+    IS_DEAD = False
+    ENEMY_PULSE = 5.0
+    ELAPSED_TIME = 0.0
+    ENEMY_POSITIONS = []
+    ENEMY_COUNT = 5
+    FIRST_PERSON_MODE = False
+    CAMERA_POSITION = (0.0, 500.0, 500.0)
+    CAMERA_ANGLE = 0.0
+    CAMERA_DISTANCE = 750.0
+    CAMERA_HEIGHT = 500.0
+    CAMERA_FOV = 90.0
+    CAMERA_MIN_Y = 100.0
+    CAMERA_MAX_Y = 1000.0
+    CAMERA_MIN_Z = 100.0
+    CAMERA_MAX_Z = 1000.0
+    LAST_FRAME_TIME = time.monotonic()
+    LAST_AUTO_FIRE = 0.0
+    GAME_OVER_FLAG = False
+    RANDOM_VARIABLE = random.randint(100, 999)
+
+    print('\n=== Game Start ===')
+    console_status()
+
+resetGame()
+
+# ============================================================================
+# RENDERING FUNCTIONS
+# ============================================================================
+
+def draw_text(x, y, text, font=GLUT_BITMAP_HELVETICA_18):
+    glColor3f(1,1,1)
+    glMatrixMode(GL_PROJECTION)
+    glPushMatrix()
+    glLoadIdentity()
+    
+    gluOrtho2D(0, 1000, 0, 800)
+    
+    glMatrixMode(GL_MODELVIEW)
+    glPushMatrix()
+    glLoadIdentity()
+    
+    glRasterPos2f(x, y)
+    for ch in text:
+        glutBitmapCharacter(font, ord(ch))
+    
+    glPopMatrix()
+    glMatrixMode(GL_PROJECTION)
+    glPopMatrix()
+    glMatrixMode(GL_MODELVIEW)
+
+def draw_shapes():
+    glPushMatrix()
+
+    glColor3f(0.95, 0.45, 0.65)
+    glTranslatef(0, 0, 0)
+    glutSolidCube(60)
+
+    glTranslatef(0, 0, 100)
+    glColor3f(0.45, 0.75, 0.95)
+    glutSolidCube(60)
+
+    glColor3f(0.95, 0.85, 0.45)
+    gluCylinder(gluNewQuadric(), 40, 5, 150, 10, 10)
+
+    glTranslatef(100, 0, 100)
+    glRotatef(90, 0, 1, 0)
+    glColor3f(0.55, 0.85, 0.65)
+    gluCylinder(gluNewQuadric(), 40, 5, 150, 10, 10)
+
+    glColor3f(0.75, 0.55, 0.95)
+    glTranslatef(300, 0, 100)
+    gluSphere(gluNewQuadric(), 80, 10, 10)
+
+    glPopMatrix()
+
+# ============================================================================
+# CAMERA SYSTEM
+# ============================================================================
+
+def setupCamera():
+    glMatrixMode(GL_PROJECTION)
+    glLoadIdentity()
+    gluPerspective(CAMERA_FOV, WINDOW_WIDTH / float(WINDOW_HEIGHT), 0.1, 2500.0)
+    glMatrixMode(GL_MODELVIEW)
+    glLoadIdentity()
+
+    if not FIRST_PERSON_MODE:
+        angle_rad = math.radians(CAMERA_ANGLE)
+        x = (CAMERA_DISTANCE) * math.sin(angle_rad)
+        y = CAMERA_DISTANCE * math.cos(angle_rad)
+        z = CAMERA_HEIGHT
+        gluLookAt(x, y, z, 0, 0, 0, 0, 0, 1)
+    else:
+        eye_x, eye_y, eye_z = PLAYER_POSITION[0], PLAYER_POSITION[1], PLAYER_POSITION[2] + 20.0
+
+        if CHEAT_ENABLED and CHEAT_FREEZE_VIEW:
+            if not hasattr(setupCamera, "frozen_angle"):
+                setupCamera.frozen_angle = PLAYER_ANGLE
+            angle_rad = math.radians(setupCamera.frozen_angle + 90.0)
+            eye_x += 100.0 * math.cos(angle_rad)
+            eye_y += 100.0 * math.sin(angle_rad)
+            center_x = eye_x + 200.0 * math.cos(angle_rad)
+            center_y = eye_y + 200.0 * math.sin(angle_rad)
+        else:
+            setupCamera.frozen_angle = PLAYER_ANGLE
+            angle_rad = math.radians(PLAYER_ANGLE + 90.0)
+            center_x = eye_x + 200.0 * math.cos(angle_rad)
+            center_y = eye_y + 200.0 * math.sin(angle_rad)
+
+        center_z = eye_z
+        gluLookAt(eye_x, eye_y, eye_z, center_x, center_y, center_z, 0, 0, 1)
+
+# ============================================================================
+# PLAYER SYSTEM
+# ============================================================================
+
+def player():
+    glPushMatrix()
+    glScalef(1.2, 1.2, 1.2)
+    glTranslatef(*PLAYER_POSITION)
+    glRotatef(PLAYER_ANGLE, 0, 0, 1)
+
+    if IS_DEAD:
+        glTranslatef(0, 0, -60)
+        glRotatef(90, 1, 0, 0)
+
+    glPushMatrix()
+    glColor3f(0.55, 0.75, 0.95)
+    glScalef(1.5, 0.5, 2.0)
+    glutSolidCube(30)
+    glPopMatrix()
+
+    glPushMatrix()
+    glColor3f(0.9, 0.55, 0.75)
+    glTranslatef(0, 0, 35)
+    gluSphere(gluNewQuadric(), 18, 12, 20)
+    glPopMatrix()
+
+    glPushMatrix()
+    glColor3f(0.5, 0.65, 0.9)
+    glTranslatef(-15, -10, -50)
+    gluCylinder(gluNewQuadric(), 5, 5, 40, 10, 10)
+    glPopMatrix()
+
+    glPushMatrix()
+    glColor3f(0.5, 0.65, 0.9)
+    glTranslatef(15, -10, -50)
+    gluCylinder(gluNewQuadric(), 5, 5, 40, 10, 10)
+    glPopMatrix()
+
+    glPushMatrix()
+    glScalef(1.3, 1.3, 1)
+    glColor3f(0.95, 0.8, 0.65)
+    glTranslatef(-20, 32, 10)
+    glRotatef(180, 0, 1, 0)
+    glRotatef(90, 1, 0, 0)
+    gluCylinder(gluNewQuadric(), 4, 4, 30, 10, 10)
+    glPopMatrix()
+
+    glPushMatrix()
+    glScalef(1.3, 1.3, 1)
+    glColor3f(0.95, 0.8, 0.65)
+    glTranslatef(20, 32, 10)
+    glRotatef(180, 0, 1, 0)
+    glRotatef(90, 1, 0, 0)
+    gluCylinder(gluNewQuadric(), 4, 4, 30, 10, 10)
+    glPopMatrix()
+
+    glPushMatrix()
+    glScalef(1.5, 1.5, 1)
+    glColor3f(0.6, 0.6, 0.7)
+    glTranslatef(0, 40, 10)
+    glRotatef(180, 0, 1, 0)
+    glRotatef(90, 1, 0, 0)
+    gluCylinder(gluNewQuadric(), 3, 5, 40, 10, 10)
+    glPopMatrix()
+
+    glPopMatrix()
+
+def drawFPV():
+    glMatrixMode(GL_MODELVIEW)
+    glPushMatrix()
+    glLoadIdentity()
+
+    glPushMatrix()
+    glTranslatef(0.0, -0.6, -1.5)
+    glScalef(0.12, 0.12, 0.12)
+    glRotatef(180, 0, 1, 0)
+    glRotatef(90, 1, 0, 0)
+
+    glColor3f(0.7, 0.7, 0.75)
+    gluCylinder(gluNewQuadric(), 3, 5, 100, 10, 10)
+
+    glTranslatef(-7.7, -1.15, -1.5)
+    glColor3f(0.95, 0.85, 0.65)
+    gluCylinder(gluNewQuadric(), 3, 5, 100, 10, 10)
+
+    glTranslatef(15.4, 1.15, -1.5)
+    glColor3f(0.95, 0.85, 0.65)
+    gluCylinder(gluNewQuadric(), 3, 5, 100, 10, 10)
+    glPopMatrix()
+
+    glPopMatrix()
+    glMatrixMode(GL_MODELVIEW)
+
+# ============================================================================
+# ENEMY SYSTEM
+# ============================================================================
+
+def fatEnemy(dt):
+    global ENEMY_PULSE, ELAPSED_TIME
+    if not IS_DEAD:
+        ELAPSED_TIME += dt
+        ENEMY_PULSE = 5.0 * math.sin(ELAPSED_TIME)
+
+def spawn_one_enemy():
+    x = random.uniform(-GRID_SIZE + 50, GRID_SIZE - 50)
+    y = random.uniform(-GRID_SIZE + 50, GRID_SIZE - 50)
+
+    while abs(x - PLAYER_POSITION[0]) < 150:
+        x = random.uniform(-GRID_SIZE + 50, GRID_SIZE - 50)
+    while abs(y - PLAYER_POSITION[1]) < 150:
+        y = random.uniform(-GRID_SIZE + 50, GRID_SIZE - 50)
+
+    return [x, y]
+
+def enemySpawn():
+    global ENEMY_POSITIONS
+    while len(ENEMY_POSITIONS) < ENEMY_COUNT:
+        ENEMY_POSITIONS.append(spawn_one_enemy())
+
+def enemies_draw(x, y):
+    glPushMatrix()
+    glTranslatef(x, y, 60)
+    glColor3f(0.95, 0.45, 0.55)
+    gluSphere(gluNewQuadric(), 30 + ENEMY_PULSE, 10, 10)
+    glTranslatef(0, 0, 30)
+    glColor3f(0.2, 0.2, 0.2)
+    gluSphere(gluNewQuadric(), 10, 10, 10)
+    glPopMatrix()
+
+def enemyMovement(dt):
+    global ENEMY_POSITIONS, PLAYER_LIVES
+    player_x, player_y = PLAYER_POSITION[0], PLAYER_POSITION[1]
+    speed = 0.4 * (dt * 60.0)
+
+    for enemy in ENEMY_POSITIONS[:]:
+        enemy_x, enemy_y = enemy[0], enemy[1]
+        dx = (player_x - enemy_x)
+        dy = (player_y - enemy_y)
+        distance = math.hypot(dx, dy)
+
+        if distance < 40.0 and not CHEAT_ENABLED and enemy in ENEMY_POSITIONS:
+            PLAYER_LIVES -= 1
+            console_status('Life Lost')
+            ENEMY_POSITIONS.remove(enemy)
+            ENEMY_POSITIONS.append(spawn_one_enemy())
+        elif distance != 0.0:
+            move_x = (dx / distance) * speed
+            move_y = (dy / distance) * speed
+            enemy[0] += move_x
+            enemy[1] += move_y
+
+# ============================================================================
+# BULLET SYSTEM
+# ============================================================================
+
+def bullet(x, y, z):
+    glPushMatrix()
+    glTranslatef(x, y, z)
+    glRotatef(90, 0, 1, 0)
+    glColor3f(0.95, 0.65, 0.3)
+    glutSolidCube(15)
+    glPopMatrix()
+
+def fireBullet():
+    global ACTIVE_BULLETS, TOTAL_BULLETS_FIRED
+    if IS_DEAD or MISSED_BULLETS > 9:
+        return
+    b_x, b_y, b_z = PLAYER_POSITION[0], PLAYER_POSITION[1], PLAYER_POSITION[2] + 20.0
+    b_angle = PLAYER_ANGLE
+    ACTIVE_BULLETS.append([b_x, b_y, b_z, b_angle])
+    TOTAL_BULLETS_FIRED += 1
+
+def bulletMovement(dt):
+    global ACTIVE_BULLETS, MISSED_BULLETS, BULLET_SPEED, PLAYER_SCORE, ENEMY_POSITIONS, IS_DEAD
+
+    if IS_DEAD:
+        return
+
+    speed = BULLET_SPEED * (dt * 60.0)
+
+    for shot in ACTIVE_BULLETS[:]:
+        angle_rad = math.radians(shot[3] + 90.0)
+        shot[0] += speed * math.cos(angle_rad)
+        shot[1] += speed * math.sin(angle_rad)
+
+        if (shot[0] < -GRID_SIZE or shot[0] > GRID_SIZE or
+            shot[1] < -GRID_SIZE or shot[1] > GRID_SIZE):
+            MISSED_BULLETS += 1
+            console_status('Bullet Missed')
+            ACTIVE_BULLETS.remove(shot)
+            if MISSED_BULLETS > 9:
+                IS_DEAD = True
+                print("=== Game Over ===")
+                console_status('Final')
+                break
+            continue
+
+        hit_index = None
+        for idx, epos in enumerate(ENEMY_POSITIONS):
+            if (shot[0] - epos[0]) ** 2 + (shot[1] - epos[1]) ** 2 < (ENEMY_PULSE + 40.0) ** 2:
+                hit_index = idx
+                break
+
+        if hit_index is not None:
+            PLAYER_SCORE += 1
+            ACTIVE_BULLETS.remove(shot)
+            ENEMY_POSITIONS.pop(hit_index)
+            ENEMY_POSITIONS.append(spawn_one_enemy())
+
+# ============================================================================
+# CHEAT SYSTEM
+# ============================================================================
+
+def isEnemyInFront(enemy, tolerance_deg=2.0):
+    px, py, _ = PLAYER_POSITION
+    ex, ey = enemy
+    dx = ex - px
+    dy = ey - py
+    target_angle = (math.degrees(math.atan2(dy, dx)) - 90.0) % 360.0
+    diff = abs((PLAYER_ANGLE - target_angle + 540.0) % 360.0 - 180.0)
+    return diff < tolerance_deg
+
+def updateCheatVision():
+    global CAMERA_FOV
+    if CHEAT_ENABLED and CHEAT_VISION and FIRST_PERSON_MODE and not IS_DEAD:
+        CAMERA_FOV = 97.5 + 12.5 * math.sin(ELAPSED_TIME * 2.0)
+    else:
+        CAMERA_FOV = 90.0
+
+def cheatMode(dt):
+    global PLAYER_ANGLE, LAST_AUTO_FIRE
+
+    if IS_DEAD or MISSED_BULLETS > 9:
+        return
+
+    PLAYER_ANGLE = (PLAYER_ANGLE + 120.0 * dt) % 360.0
+
+    now = time.monotonic()
+    if now - LAST_AUTO_FIRE >= AUTO_FIRE_INTERVAL:
+        for enemy in ENEMY_POSITIONS:
+            if isEnemyInFront(enemy, tolerance_deg=2.0):
+                fireBullet()
+                LAST_AUTO_FIRE = now
+                break
+
+# ============================================================================
+# INPUT HANDLERS
+# ============================================================================
+
+def keyboardListener(key, x, y):
+    global PLAYER_ANGLE, PLAYER_POSITION, CHEAT_ENABLED, CHEAT_VISION, FIRST_PERSON_MODE, RANDOM_VARIABLE
+    global CHEAT_FREEZE_VIEW
+
+    move_speed = 10.0
+    move_angle = PLAYER_ANGLE - 90.0
+
+    if not IS_DEAD:
+        if key in (b'W', b'w'):
+            PLAYER_POSITION[0] = max(PLAYER_POSITION[0] - move_speed * math.cos(math.radians(move_angle)), -GRID_SIZE + 100)
+            PLAYER_POSITION[1] = max(PLAYER_POSITION[1] - move_speed * math.sin(math.radians(move_angle)), -GRID_SIZE + 100)
+
+        if key in (b'S', b's'):
+            PLAYER_POSITION[0] += move_speed * math.cos(math.radians(move_angle))
+            PLAYER_POSITION[1] += move_speed * math.sin(math.radians(move_angle))
+
+        player_limit = GRID_SIZE - 150
+        PLAYER_POSITION[0] = max(min(PLAYER_POSITION[0], player_limit), -player_limit)
+        PLAYER_POSITION[1] = max(min(PLAYER_POSITION[1], player_limit), -player_limit)
+
+        if key in (b'A', b'a'):
+            PLAYER_ANGLE -= 8.0
+        if key in (b'D', b'd'):
+            PLAYER_ANGLE += 8.0
+
+    if key in (b'C', b'c'):
+        CHEAT_ENABLED = not CHEAT_ENABLED
+        RANDOM_VARIABLE = random.randint(100, 999)
+        if CHEAT_ENABLED:
+            print("Cheat Mode: ON")
+        else:
+            CHEAT_VISION = False
+            CHEAT_FREEZE_VIEW = False
+            print("Cheat Mode: OFF")
+
+    if key in (b'V', b'v'):
+        if CHEAT_ENABLED and not IS_DEAD and not CHEAT_FREEZE_VIEW:
+            CHEAT_VISION = not CHEAT_VISION
+            RANDOM_VARIABLE = random.randint(100, 999)
+            print(f"Cheat Vision: {'ON' if CHEAT_VISION else 'OFF'}")
+
+    if key in (b'F', b'f'):
+        if CHEAT_ENABLED and not CHEAT_VISION:
+            CHEAT_FREEZE_VIEW = not CHEAT_FREEZE_VIEW
+            if CHEAT_FREEZE_VIEW:
+                print("Cheat Freeze View: ON")
+            else:
+                print("Cheat Freeze View: OFF")
+
+    if key in (b'R', b'r'):
+        resetGame()
+        print("Game Reset!")
+
+def specialKeyListener(key, x, y):
+    global CAMERA_HEIGHT, CAMERA_ANGLE
+
+    if key == GLUT_KEY_DOWN and CAMERA_HEIGHT > CAMERA_MIN_Y:
+        CAMERA_HEIGHT -= 5.0
+    if key == GLUT_KEY_UP and CAMERA_HEIGHT < CAMERA_MAX_Y:
+        CAMERA_HEIGHT += 5.0
+    if key == GLUT_KEY_LEFT:
+        CAMERA_ANGLE += 5.0
+    if key == GLUT_KEY_RIGHT:
+        CAMERA_ANGLE -= 5.0
+
+def mouseListener(button, state, x, y):
+    global FIRST_PERSON_MODE
+    if button == GLUT_LEFT_BUTTON and state == GLUT_DOWN:
+        if IS_DEAD or MISSED_BULLETS > 9:
+            print("Cannot fire — Game Over.")
+            return
+        fireBullet()
+        print("Bullet fired!")
+    if button == GLUT_RIGHT_BUTTON and state == GLUT_DOWN:
+        if not IS_DEAD:
+            FIRST_PERSON_MODE = not FIRST_PERSON_MODE
+            print(f"POV -> {'HERO (First-Person)' if FIRST_PERSON_MODE else 'CAMERA (Third-Person)'}")
+            console_status('POV Toggle')
+
+# ============================================================================
+# GAME LOOP
+# ============================================================================
+
+def idle():
+    global LAST_FRAME_TIME, IS_DEAD, GAME_OVER_FLAG
+
+    now = time.monotonic()
+    if LAST_FRAME_TIME is None:
+        LAST_FRAME_TIME = now
+    dt = now - LAST_FRAME_TIME
+    LAST_FRAME_TIME = now
+
+    if dt > 0.1:
+        dt = 0.1
+
+    if not IS_DEAD:
+        fatEnemy(dt)
+        bulletMovement(dt)
+        enemySpawn()
+        enemyMovement(dt)
+
+        if CHEAT_ENABLED:
+            cheatMode(dt)
+
+        updateCheatVision()
+
+        if (PLAYER_LIVES == 0 or MISSED_BULLETS > 9) and not GAME_OVER_FLAG:
+            IS_DEAD = True
+            print("=== Game Over ===")
+            console_status('Final')
+            GAME_OVER_FLAG = True
+    else:
+        updateCheatVision()
+
+    glutPostRedisplay()
+
+def showScreen():
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
+    glLoadIdentity()
+    glViewport(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT)
+    setupCamera()
+
+    glPointSize(4)
+    glBegin(GL_POINTS)
+    glVertex3f(-GRID_SIZE, GRID_SIZE, 0)
+    glEnd()
+
+    glBegin(GL_QUADS)
+    for row in range(13):
+        for col in range(13):
+            if (row + col) % 2 == 0:
+                glColor3f(0.9, 0.85, 1.0)
+            else:
+                glColor3f(1.0, 0.95, 0.9)
+            glVertex3f(-GRID_SIZE + row * (GRID_SIZE / 6.5), -GRID_SIZE + col * (GRID_SIZE / 6.5), 0)
+            glVertex3f(-GRID_SIZE + (row + 1) * (GRID_SIZE / 6.5), -GRID_SIZE + col * (GRID_SIZE / 6.5), 0)
+            glVertex3f(-GRID_SIZE + (row + 1) * (GRID_SIZE / 6.5), -GRID_SIZE + (col + 1) * (GRID_SIZE / 6.5), 0)
+            glVertex3f(-GRID_SIZE + row * (GRID_SIZE / 6.5), -GRID_SIZE + (col + 1) * (GRID_SIZE / 6.5), 0)
+    glEnd()
+
+    glBegin(GL_QUADS)
+    glColor3f(0.85, 0.85, 0.9)
+    glVertex3f(-GRID_SIZE, GRID_SIZE, 0); glVertex3f(GRID_SIZE, GRID_SIZE, 0); glVertex3f(GRID_SIZE, GRID_SIZE, 100); glVertex3f(-GRID_SIZE, GRID_SIZE, 100)
+    glColor3f(0.6, 0.75, 0.95)
+    glVertex3f(GRID_SIZE, -GRID_SIZE, 0); glVertex3f(GRID_SIZE, GRID_SIZE, 0); glVertex3f(GRID_SIZE, GRID_SIZE, 100); glVertex3f(GRID_SIZE, -GRID_SIZE, 100)
+    glColor3f(0.55, 0.9, 0.7)
+    glVertex3f(-GRID_SIZE, -GRID_SIZE, 0); glVertex3f(-GRID_SIZE, GRID_SIZE, 0); glVertex3f(-GRID_SIZE, GRID_SIZE, 100); glVertex3f(-GRID_SIZE, -GRID_SIZE, 100)
+    glColor3f(0.95, 0.75, 0.6)
+    glVertex3f(-GRID_SIZE, -GRID_SIZE, 0); glVertex3f(GRID_SIZE, -GRID_SIZE, 0); glVertex3f(GRID_SIZE, -GRID_SIZE, 100); glVertex3f(-GRID_SIZE, -GRID_SIZE, 100)
+    glEnd()
+
+    if not FIRST_PERSON_MODE:
+        player()
+
+    if not IS_DEAD:
+        for epos in ENEMY_POSITIONS:
+            enemies_draw(epos[0], epos[1])
+        for shot in ACTIVE_BULLETS:
+            bullet(shot[0], shot[1], shot[2])
+
+    draw_text(250,30 ,f"##SIR PLEASE READ THE COMMENTS FOR F AND V BUTTON##")
+    draw_text(20, 770, f"Lives: {PLAYER_LIVES}")
+    draw_text(20, 740, f"Score: {PLAYER_SCORE}")
+    draw_text(20, 710, f"Missed Bullets: {MISSED_BULLETS}")
+    draw_text(20, 680, f"Total Bullets Fired: {TOTAL_BULLETS_FIRED}")
+    
+    if CHEAT_ENABLED:
+        draw_text(20, 650, "CHEAT MODE: ON")
+    
+    if IS_DEAD:
+        draw_text(400, 400, "GAME OVER!")
+        draw_text(420, 370, "Press R to restart")
+    
+    pov_text = "First Person" if FIRST_PERSON_MODE else "Third Person"
+    draw_text(820, 770, f"View: {pov_text}")
+
+    if FIRST_PERSON_MODE and not IS_DEAD:
+        drawFPV()
+
+    glutSwapBuffers()
+
+# ============================================================================
+# MAIN ENTRY POINT
+# ============================================================================
+
+def main():
+    glutInit()
+    glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGB )
+    glutInitWindowSize(1000, 800)
+    glutInitWindowPosition(0, 0)
+    wind = glutCreateWindow(b"Bullet Frenzy - Template Style")
+
+    glutDisplayFunc(showScreen)
+    glutKeyboardFunc(keyboardListener)
+    glutSpecialFunc(specialKeyListener)
+    glutMouseFunc(mouseListener)
+    glutIdleFunc(idle)
+
+    print("=== Controls ===")
+    print("W/S = move forward/backward, A/D = rotate")
+    print("Left Click = shoot, Right Click = toggle First-Person camera")
+    print("C = toggle Cheat Mode (auto-spin + time-based auto-fire)")
+    print("V = toggle Cheat Vision (animated FOV in FPV)")
+    print("F = toggle Cheat Freeze View")
+    print("R = reset game")
+    print("Arrow Keys = adjust camera (third-person)")
+    print("================")
+    console_status()
+
+    glutMainLoop()
+
+if __name__ == "__main__":
+    main()
